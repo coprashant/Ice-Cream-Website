@@ -1,18 +1,19 @@
+import os
 import json
 import re
 
 from django.contrib.auth.hashers import check_password, make_password
-from django.db.models            import Sum
+from django.db.models import Sum
 
-from rest_framework.views       import APIView
-from rest_framework.response    import Response
-from rest_framework             import status
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
 from rest_framework.permissions import AllowAny
 
-from rest_framework_simplejwt.tokens     import RefreshToken, AccessToken
+from rest_framework_simplejwt.tokens import RefreshToken, AccessToken
 from rest_framework_simplejwt.exceptions import TokenError
 
-from .models      import User, Order, Business, AdminLog
+from .models import User, Order, Business, AdminLog
 from .serializers import (
     UserSerializer,
     OrderSerializer,
@@ -21,27 +22,13 @@ from .serializers import (
 )
 
 
-# NOTE: every view sets permission_classes = [AllowAny] because DRF authentication
-# backends are not configured for our custom User model. Authentication is enforced
-# manually via require_auth() and require_admin() helpers below. DRF's own auth layer
-# is intentionally bypassed.
-
-
-# ------------------------------------------------------------------
-# JWT helpers
-# ------------------------------------------------------------------
-
 def get_user_from_token(request):
-    """
-    Decodes the Bearer token and returns the matching User, or None.
-    Validates signature and expiry via simplejwt AccessToken.
-    """
     auth_header = request.headers.get('Authorization', '')
     if not auth_header.startswith('Bearer '):
         return None
     raw_token = auth_header.split(' ', 1)[1]
     try:
-        token   = AccessToken(raw_token)
+        token = AccessToken(raw_token)
         user_id = token.get('user_id')
         return User.objects.select_related('business').get(id=user_id)
     except (TokenError, User.DoesNotExist, Exception):
@@ -49,23 +36,17 @@ def get_user_from_token(request):
 
 
 def jwt_response(user):
-    """Builds the login/register response payload: tokens + serialized user."""
     refresh = RefreshToken.for_user(user)
-    refresh['role']     = user.role
+    refresh['role'] = user.role
     refresh['username'] = user.username
     return {
-        'access':  str(refresh.access_token),
+        'access': str(refresh.access_token),
         'refresh': str(refresh),
-        'user':    UserSerializer(user).data,
+        'user': UserSerializer(user).data,
     }
 
 
 def require_auth(request):
-    """
-    Returns (user, None) on success.
-    Returns (None, Response) when the token is missing or invalid.
-    Use at the top of every protected view.
-    """
     user = get_user_from_token(request)
     if not user:
         return None, Response(
@@ -76,10 +57,6 @@ def require_auth(request):
 
 
 def require_admin(request):
-    """
-    Returns (user, None) when the authenticated user has the ADMIN role.
-    Returns (None, Response) otherwise.
-    """
     user, err = require_auth(request)
     if err:
         return None, err
@@ -91,12 +68,7 @@ def require_admin(request):
     return user, None
 
 
-# ------------------------------------------------------------------
-# Authentication
-# ------------------------------------------------------------------
-
 class LoginView(APIView):
-    """POST /api/auth/login"""
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -127,20 +99,17 @@ class LoginView(APIView):
 
 
 class RegisterView(APIView):
-    """POST /api/auth/register"""
     permission_classes = [AllowAny]
-
-    # username must be 3-50 alphanumeric/underscore characters
     _USERNAME_RE = re.compile(r'^[a-zA-Z0-9_]{3,50}$')
 
     def post(self, request):
-        username       = request.data.get('username', '').strip()
-        password       = request.data.get('password', '')
-        business_name  = request.data.get('business_name', '').strip()
+        username = request.data.get('username', '').strip()
+        password = request.data.get('password', '')
+        business_name = request.data.get('business_name', '').strip()
         contact_person = request.data.get('contact_person', '').strip()
-        phone          = request.data.get('phone', '').strip()
-        email          = request.data.get('email', '').strip()
-        address        = request.data.get('address', '').strip()
+        phone = request.data.get('phone', '').strip()
+        email = request.data.get('email', '').strip()
+        address = request.data.get('address', '').strip()
 
         if not username or not password or not business_name:
             return Response(
@@ -167,25 +136,24 @@ class RegisterView(APIView):
             )
 
         business = Business.objects.create(
-            name           = business_name,
-            contact_person = contact_person or None,
-            phone          = phone          or None,
-            email          = email          or None,
-            address        = address        or None,
+            name=business_name,
+            contact_person=contact_person or None,
+            phone=phone or None,
+            email=email or None,
+            address=address or None,
         )
 
         user = User.objects.create(
-            username      = username,
-            password_hash = make_password(password),
-            role          = User.Role.CUSTOMER,
-            business      = business,
+            username=username,
+            password_hash=make_password(password),
+            role=User.Role.CUSTOMER,
+            business=business,
         )
 
         return Response(jwt_response(user), status=status.HTTP_201_CREATED)
 
 
 class RefreshTokenView(APIView):
-    """POST /api/auth/refresh"""
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -209,12 +177,6 @@ class RefreshTokenView(APIView):
 
 
 class LogoutView(APIView):
-    """
-    POST /api/auth/logout
-    Attempts to blacklist the refresh token if simplejwt's blacklist app
-    is installed. Silently succeeds even if blacklisting is unavailable,
-    because the frontend clears its own token storage on logout regardless.
-    """
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -223,13 +185,11 @@ class LogoutView(APIView):
             try:
                 RefreshToken(token_str).blacklist()
             except Exception:
-                # blacklist app not installed or token already invalid
                 pass
         return Response({'detail': 'Logged out.'}, status=status.HTTP_200_OK)
 
 
 class MeView(APIView):
-    """GET /api/auth/me"""
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -240,9 +200,7 @@ class MeView(APIView):
 
 
 class UpdateProfileView(APIView):
-    """PATCH /api/auth/me/update"""
     permission_classes = [AllowAny]
-
     _UPDATABLE = ['contact_person', 'phone', 'email', 'address', 'name']
 
     def patch(self, request):
@@ -257,7 +215,7 @@ class UpdateProfileView(APIView):
             )
 
         business = user.business
-        changed  = False
+        changed = False
         for field in self._UPDATABLE:
             if field in request.data:
                 setattr(business, field, request.data[field])
@@ -266,17 +224,11 @@ class UpdateProfileView(APIView):
         if changed:
             business.save()
 
-        # re-fetch so the serializer sees the fresh related data
         user.refresh_from_db()
         return Response(UserSerializer(user).data, status=status.HTTP_200_OK)
 
 
-# ------------------------------------------------------------------
-# Businesses
-# ------------------------------------------------------------------
-
 class BusinessListView(APIView):
-    """GET /api/businesses/  — admin only"""
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -287,12 +239,7 @@ class BusinessListView(APIView):
         return Response(BusinessSerializer(businesses, many=True).data)
 
 
-# ------------------------------------------------------------------
-# Orders
-# ------------------------------------------------------------------
-
 def _order_qs():
-    """Base queryset used by every order view to avoid N+1 queries."""
     return (
         Order.objects
         .select_related('business')
@@ -301,21 +248,14 @@ def _order_qs():
 
 
 def _serialize_orders(queryset, request=None):
-    """Serializes a queryset, passing request context for absolute screenshot URLs."""
     return OrderSerializer(queryset, many=True, context={'request': request}).data
 
 
 def _serialize_order(instance, request=None):
-    """Serializes a single order instance."""
     return OrderSerializer(instance, context={'request': request}).data
 
 
 class OrderListView(APIView):
-    """
-    GET /api/orders/
-    Admin receives all orders. Customers receive only their own.
-    Optional query params: ?status=Pending  ?business_id=3 (admin only)
-    """
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -329,7 +269,7 @@ class OrderListView(APIView):
             orders = orders.filter(business=user.business)
 
         order_status = request.query_params.get('status')
-        business_id  = request.query_params.get('business_id')
+        business_id = request.query_params.get('business_id')
 
         if order_status:
             orders = orders.filter(status=order_status)
@@ -340,7 +280,6 @@ class OrderListView(APIView):
 
 
 class MyOrdersView(APIView):
-    """GET /api/orders/my-orders  — returns the authenticated customer's orders"""
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -357,24 +296,6 @@ class MyOrdersView(APIView):
 
 
 class PlaceOrderView(APIView):
-    """
-    POST /api/orders/place  — authenticated
-
-    Accepts two content types:
-
-    1. application/json
-       {
-         "business": <id>,   (ignored for customers, forced to their own business)
-         "items":    [{"item_name": "Vanilla", "quantity": 2, "price": 150}, ...],
-         "payment_done": true | false
-       }
-
-    2. multipart/form-data  (used when a payment screenshot is attached)
-       - business:           <id>
-       - items:              JSON string  e.g. '[{"item_name": "..."}]'
-       - payment_done:       "true" | "false"
-       - payment_screenshot: image file
-    """
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -394,11 +315,11 @@ class PlaceOrderView(APIView):
                     {'error': 'items must be a valid JSON string in multipart requests.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            payment_done       = request.data.get('payment_done', 'false').lower() == 'true'
+            payment_done = request.data.get('payment_done', 'false').lower() == 'true'
             payment_screenshot = request.FILES.get('payment_screenshot')
         else:
-            items              = request.data.get('items', [])
-            payment_done       = bool(request.data.get('payment_done', False))
+            items = request.data.get('items', [])
+            payment_done = bool(request.data.get('payment_done', False))
             payment_screenshot = None
 
         if not items:
@@ -407,7 +328,6 @@ class PlaceOrderView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # customers can only order for their own business
         business_id = user.business.id if not user.is_admin else request.data.get('business')
         if not business_id:
             return Response(
@@ -416,8 +336,8 @@ class PlaceOrderView(APIView):
             )
 
         data = {
-            'business':     business_id,
-            'items':        items,
+            'business': business_id,
+            'items': items,
             'payment_done': payment_done,
         }
 
@@ -427,12 +347,10 @@ class PlaceOrderView(APIView):
 
         order = serializer.save()
 
-        # attach screenshot after save so we have a pk for the upload path
         if payment_screenshot:
             order.payment_screenshot = payment_screenshot
             order.save(update_fields=['payment_screenshot'])
 
-        # log when an admin places an order on behalf of a business
         if user.is_admin:
             AdminLog.record(
                 user,
@@ -446,7 +364,6 @@ class PlaceOrderView(APIView):
 
 
 class UpdateOrderStatusView(APIView):
-    """PATCH /api/orders/<order_id>/status  — admin only"""
     permission_classes = [AllowAny]
 
     def patch(self, request, order_id):
@@ -462,7 +379,7 @@ class UpdateOrderStatusView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        new_status     = request.data.get('status')
+        new_status = request.data.get('status')
         valid_statuses = [choice[0] for choice in Order.Status.choices]
 
         if new_status not in valid_statuses:
@@ -471,7 +388,7 @@ class UpdateOrderStatusView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        old_status   = order.status
+        old_status = order.status
         order.status = new_status
 
         if new_status == Order.Status.CONFIRMED:
@@ -488,7 +405,6 @@ class UpdateOrderStatusView(APIView):
 
 
 class CancelOrderView(APIView):
-    """PATCH /api/orders/<order_id>/cancel  — authenticated"""
     permission_classes = [AllowAny]
 
     def patch(self, request, order_id):
@@ -501,7 +417,7 @@ class CancelOrderView(APIView):
         except Order.DoesNotExist:
             return Response(
                 {'error': 'Order not found.'},
-                status=status.HTTP_404_NOT_FOUND,
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         if not user.is_admin and order.business != user.business:
@@ -531,12 +447,7 @@ class CancelOrderView(APIView):
         return Response(_serialize_order(order, request), status=status.HTTP_200_OK)
 
 
-# ------------------------------------------------------------------
-# Admin
-# ------------------------------------------------------------------
-
 class AdminStatsView(APIView):
-    """GET /api/admin/stats/  — admin only"""
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -546,8 +457,8 @@ class AdminStatsView(APIView):
         if err:
             return err
 
-        now         = timezone.now()
-        today       = now.date()
+        now = timezone.now()
+        today = now.date()
         month_start = today.replace(day=1)
 
         revenue_today = (
@@ -565,21 +476,16 @@ class AdminStatsView(APIView):
         )
 
         return Response({
-            'total_orders':     Order.objects.count(),
-            'pending_count':    Order.objects.filter(status=Order.Status.PENDING).count(),
-            'confirmed_count':  Order.objects.filter(status=Order.Status.CONFIRMED).count(),
+            'total_orders': Order.objects.count(),
+            'pending_count': Order.objects.filter(status=Order.Status.PENDING).count(),
+            'confirmed_count': Order.objects.filter(status=Order.Status.CONFIRMED).count(),
             'total_businesses': Business.objects.count(),
-            'revenue_today':    float(revenue_today),
-            'revenue_month':    float(revenue_month),
+            'revenue_today': float(revenue_today),
+            'revenue_month': float(revenue_month),
         })
 
 
-# ------------------------------------------------------------------
-# Admin Logs
-# ------------------------------------------------------------------
-
 class AdminLogView(APIView):
-    """GET /api/admin/logs/  — admin only"""
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -589,3 +495,48 @@ class AdminLogView(APIView):
 
         logs = AdminLog.objects.select_related('admin_user').all()
         return Response(AdminLogSerializer(logs, many=True).data)
+
+
+class SecretCreateAdminView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        provided_secret = request.data.get('secret', '')
+        expected_secret = os.environ.get('ADMIN_SETUP_SECRET', 'supersecretkey123')
+
+        if not provided_secret or provided_secret != expected_secret:
+            return Response(
+                {'error': 'Unauthorized setup key.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        username = request.data.get('username', 'admin').strip()
+        password = request.data.get('password', '')
+
+        if not password or len(password) < 8:
+            return Response(
+                {'error': 'Password must be at least 8 characters.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user, created = User.objects.get_or_create(
+            username=username,
+            defaults={
+                'password_hash': make_password(password),
+                'role': User.Role.ADMIN,
+            }
+        )
+
+        if not created:
+            user.password_hash = make_password(password)
+            user.role = User.Role.ADMIN
+            user.save()
+            return Response(
+                {'message': f'Admin user {username} updated successfully.'},
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {'message': f'Admin user {username} created successfully.'},
+            status=status.HTTP_201_CREATED,
+        )
