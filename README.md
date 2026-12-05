@@ -87,7 +87,7 @@ In production, Railway sets `DATABASE_URL` automatically. The app detects it and
 VITE_API_URL=http://localhost:8000/api
 ```
 
-In production, set this to your Railway backend URL.
+In production, set this to your backend server URL.
 
 ---
 
